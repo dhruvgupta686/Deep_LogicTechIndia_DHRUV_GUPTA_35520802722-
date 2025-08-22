@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Latest Time Stories</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #fff;
+      margin: 0;
+      padding: 0;
+    }
+    header {
+      background: #9F4A54;
+      color: #fff;
+      padding: 16px;
+      text-align: center;
+      font-size: 20px;
+      font-weight: bold;
+    }
+    .container {
+      max-width: 700px;
+      margin: 30px auto;
+      padding: 0 20px;
+    }
+    h2 {
+      font-size: 22px;
+      margin-bottom: 15px;
+      border-bottom: 2px solid #000;
+      padding-bottom: 6px;
+    }
+    ul {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+    }
+    li {
+      margin-bottom: 18px;
+    }
+    a {
+      text-decoration: none;
+      color: #000;
+      font-size: 18px;
+      font-weight: bold;
+    }
+    a:hover {
+      text-decoration: underline;
+      color: #d32f2f;
+    }
+  </style>
+</head>
+<body>
+  <header>TIME STORIES</header>
+  <div class="container">
+    <h2>Latest Stories</h2>
+    <ul id="stories"></ul>
+  </div>
+
+  <script>
+    async function fetchStories() {
+      try {
+        const response = await fetch("http://localhost:3000/getTimeStories");
+        const stories = await response.json();
+
+        const list = document.getElementById("stories");
+        list.innerHTML = "";
+
+        stories.forEach(story => {
+          const li = document.createElement("li");
+          const link = document.createElement("a");
+          link.href = story.link;
+          link.target = "_blank";
+          link.textContent = story.title;
+          li.appendChild(link);
+          list.appendChild(li);
+        });
+      } catch (err) {
+        console.error("Error fetching stories:", err);
+      }
+    }
+
+    fetchStories();
+  </script>
+</body>
+</html>
