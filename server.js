@@ -1,145 +1,85 @@
-const http = require('http');
-const https = require('https');
+const http = require("http");
+const https = require("https");
 
-const PORT = process.env.PORT || 3000;
-const TIME_URL = 'https://time.com/';
+const PORT = 3000;
 
-function decodeEntities(str) {
-  const map = {
-    '&amp;': '&',
-    '&lt;': '<',
-    '&gt;': '>',
-    '&quot;': '"',
-    '&#39;': "'",
-    '&#8217;': '’',
-    '&#8220;': '“',
-    '&#8221;': '”',
-    '&#8211;': '–',
-    '&#8212;': '—',
-    '&#8230;': '…',
-  };
-  return str.replace(/&(?:amp|lt|gt|quot|#39|#8217|#8220|#8221|#8211|#8212|#8230);/g, m => map[m] || m);
+function fixText(text) {
+  if (!text) return "";
+  
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&rsquo;/g, "'")
+    .replace(/&ldquo;/g, '"')
+    .replace(/&rdquo;/g, '"')
+    .trim();
 }
 
-function cleanText(html) {
-  return decodeEntities(
-    html
-      .replace(/<[^>]*>/g, ' ')      
-      .replace(/\s+/g, ' ')           
-      .trim()
-  );
-}
-
-function extractStories(html, max = 6) {
-  const results = [];
-  const seen = new Set();
-
-  let work = html;
-  const marker = /Latest\s*Stories/i;
-  const m = html.match(marker);
-  if (m) {
-    const idx = m.index || 0;
-    work = html.slice(idx, idx + 100000);
-  }
-
-
-  const re = /<a[^>]+href="(https?:\/\/time\.com\/\d{4,}[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-
-  let match;
-  while ((match = re.exec(work)) && results.length < max * 3) { 
-    const link = match[1];
-    const title = cleanText(match[2]);
-
-    if (!title) continue;
-    const lower = title.toLowerCase();
-    if (
-      lower === 'read more' ||
-      lower === 'watch' ||
-      lower === 'listen' ||
-      lower === 'play' ||
-      lower === 'subscribe'
-    ) continue;
-
-    if (seen.has(link)) continue;
-    seen.add(link);
-
-    results.push({ title, link });
-    if (results.length >= max) break;
-  }
-
-  if (results.length < max) {
-    const reAll = /<a[^>]+href="(https?:\/\/time\.com\/\d{4,}[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-    let matchAll;
-    while ((matchAll = reAll.exec(html)) && results.length < max) {
-      const link = matchAll[1];
-      const title = cleanText(matchAll[2]);
-      if (!title) continue;
-      const lower = title.toLowerCase();
-      if (
-        lower === 'read more' ||
-        lower === 'watch' ||
-        lower === 'listen' ||
-        lower === 'play' ||
-        lower === 'subscribe'
-      ) continue;
-      if (seen.has(link)) continue;
-      seen.add(link);
-      results.push({ title, link });
-    }
-  }
-
-  return results.slice(0, max);
-}
-
-function fetchTimeHomepage() {
+function getPage(url) {
   return new Promise((resolve, reject) => {
-    https.get(TIME_URL, res => {
-      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        https.get(res.headers.location, r2 => {
-          collect(r2, resolve, reject);
-        }).on('error', reject);
-      } else {
-        collect(res, resolve, reject);
+    https.get(url, { headers: { "User-Agent": "Mozilla/5.0" } }, (response) => {
+      if (response.statusCode !== 200) {
+        return reject(new Error(`Couldn't get page: ${response.statusCode}`));
       }
-    }).on('error', reject);
-  });
 
-  function collect(stream, resolve, reject) {
-    let data = '';
-    stream.setEncoding('utf8');
-    stream.on('data', chunk => (data += chunk));
-    stream.on('end', () => resolve(data));
-    stream.on('error', reject);
-  }
+      let data = "";
+      response.on("data", chunk => data += chunk);
+      response.on("end", () => resolve(data));
+    }).on("error", reject);
+  });
 }
 
+function findStories(html) {
+  if (!html) return [];
+
+  // Look for Time.com article links
+  const linkPattern = /<a[^>]*href="(https:\/\/time\.com\/\d+[^"]*)"[^>]*>(.*?)<\/a>/gi;
+  
+  const stories = [];
+  const seen = new Set();
+  let match;
+
+  while ((match = linkPattern.exec(html)) && stories.length < 6) {
+    const url = match[1];
+    const title = fixText(match[2].replace(/<[^>]*>/g, ""));
+
+    if (title.length < 10 || seen.has(url)) continue;
+
+    seen.add(url);
+    stories.push({ title, url });
+  }
+
+  return stories;
+}
+
+// Handle requests
 const server = http.createServer(async (req, res) => {
-  if (req.method === 'GET' && req.url.split('?')[0] === '/getTimeStories') {
+  // Let browsers call this from anywhere
+  res.setHeader("Access-Control-Allow-Origin", "*");
+
+  if (req.url === "/stories" && req.method === "GET") {
     try {
-      const html = await fetchTimeHomepage();
-
-      const normalized = html
-        .replace(/[\r\n\t]+/g, ' ')
-        .replace(/\s{2,}/g, ' ');
-
-      let stories = extractStories(normalized, 6);
-
-      stories = stories
-        .filter(s => s.title && s.link)
-        .slice(0, 6);
-
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      const html = await getPage("https://time.com/");
+      const stories = findStories(html);
+      
+      res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(stories, null, 2));
-    } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: 'Failed to fetch or parse TIME homepage', details: String(err) }));
+      
+    } catch (error) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ 
+        error: "Couldn't get stories right now. Try again in a bit!" 
+      }));
     }
   } else {
-    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ error: 'Not Found' }));
+    res.writeHead(404, { "Content-Type": "text/plain" });
+    res.end("Try going to /stories instead");
   }
 });
 
 server.listen(PORT, () => {
-  console.log(`Server listening on http://localhost:${PORT}/getTimeStories`);
+  console.log(`Stories server running at http://localhost:${PORT}/stories`);
+  console.log("Go there to see the latest Time Magazine stories!");
 });
